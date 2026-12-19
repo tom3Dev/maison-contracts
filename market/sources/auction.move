@@ -58,6 +58,8 @@ module maison_market::auction {
     const E_BAD_EXTENSION: u64 = 14;
     /// bid_up_to: il massimo è sotto la cifra chiesta.
     const E_BAD_MAX: u64 = 15;
+    /// Rilancio minimo più alto della riserva (red team 19 dic: la "trappola del rilancio").
+    const E_INCREMENT_TOO_HIGH: u64 = 16;
 
     // Perché una puntata di bid_up_to non è entrata (evento BidMissed). Sono le "corse": qualcosa
     // è cambiato fra il tocco di chi punta e l'esecuzione, e non è colpa sua.
@@ -162,6 +164,10 @@ module maison_market::auction {
     ) {
         assert!(reserve > 0, E_ZERO_PRICE);
         assert!(min_increment > 0, E_ZERO_INCREMENT);
+        // Mai oltre la riserva (red team 19 dic): con riserva 0,1 e rilancio 500 APT, chi puntava 0,1 poteva
+        // pagare 500,1 se qualcuno puntava un attimo prima (bid_up_to sale al minimo nuovo). Con il tetto il
+        // primo rilancio costa al più quanto la riserva stessa.
+        assert!(min_increment <= reserve, E_INCREMENT_TOO_HIGH);
         assert!(start < end, E_BAD_TIME);
         assert!(extension <= MAX_EXTENSION && extension <= end - start, E_BAD_EXTENSION);
         assert!(max_extra <= MAX_EXTRA, E_BAD_EXTENSION);
@@ -253,13 +259,15 @@ module maison_market::auction {
             return
         };
         let place = if ((amount as u128) > need) (amount as u128) else need;
-        if (place > (max_amount as u128)) {
-            event::emit(BidMissed { auction, bidder: who, amount, max_amount, min_bid: need, reason: MISSED_OUTBID });
+        // Il "compra subito" PRIMA del confronto col massimo (red team 19 dic): se il minimo ha superato il
+        // compra subito ma il massimo lo copre, si compra al prezzo del compra subito (mai di più).
+        let buy_now_price = a.buy_now;
+        if (buy_now_price > 0 && place >= (buy_now_price as u128) && max_amount >= buy_now_price) {
+            buy_now(bidder, auction, buy_now_price);
             return
         };
-        let buy_now_price = a.buy_now;
-        if (buy_now_price > 0 && place >= (buy_now_price as u128)) {
-            buy_now(bidder, auction, buy_now_price);
+        if (place > (max_amount as u128)) {
+            event::emit(BidMissed { auction, bidder: who, amount, max_amount, min_bid: need, reason: MISSED_OUTBID });
             return
         };
         bid(bidder, auction, (place as u64));

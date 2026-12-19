@@ -90,16 +90,22 @@ module maison_market::audit_tests {
 
     // Alice mette all'asta un'opera con royalty 5% (2,5% Maison + 2,5% creatrice, al cassetto);
     // commissione della Casa 2,5% a 0xFEE. Riserva 1.000, rilancio 100, da 2000 a 5600.
-    fun opened(): (Object<Token>, address) {
+    fun opened(): (Object<Token>, address) { opened_bps(250) }
+
+    // Royalty del creatore a scelta: con 0 chi tiene l'opera la può eliminare anche senza il diritto
+    // (studio v6: con royalty > 0 serve essere anche titolare del diritto, codice 34).
+    fun opened_bps(creator_bps: u64): (Object<Token>, address) {
         start_with_fee(250);
-        let t = mint(b"a", ALICE, 250);
+        let t = mint(b"a", ALICE, creator_bps);
         auction::create(&sig(ALICE), t, 1000, 100, START, END, 300, 3600, 500);
         (t, auction::last_auction())
     }
 
     // Come sopra, con una puntata di Bob a 1.000 già dentro.
-    fun opened_with_bid(): (Object<Token>, address) {
-        let (t, a) = opened();
+    fun opened_with_bid(): (Object<Token>, address) { opened_with_bid_bps(250) }
+
+    fun opened_with_bid_bps(creator_bps: u64): (Object<Token>, address) {
+        let (t, a) = opened_bps(creator_bps);
         fund(BOB, 1000);
         at(START);
         auction::bid(&sig(BOB), a, 1000);
@@ -505,7 +511,7 @@ module maison_market::audit_tests {
     //     deposito (in catena lo ha solo questo pacchetto) per far sparire l'opera.
     #[test]
     fun a2_if_an_escrowed_artwork_ever_vanished_the_top_bid_would_stay_in_the_vault() {
-        let (t, a) = opened_with_bid();
+        let (t, a) = opened_with_bid_bps(0);
         studio::burn(&sig(a), addr_of(t));               // firmatario fabbricato dal test
         at(END);
         assert!(!object::is_object(addr_of(t)) && auction::is_auction(a), 0);
@@ -515,7 +521,7 @@ module maison_market::audit_tests {
     // Dopo la correzione A2 (11 dic): settle rimborsa per intero e chiude, non resta bloccato.
     #[test]
     fun a2_settle_refunds_the_top_bid_if_the_artwork_vanished() {
-        let (t, a) = opened_with_bid();
+        let (t, a) = opened_with_bid_bps(0);
         studio::burn(&sig(a), addr_of(t));
         at(END);
         auction::settle(a);
@@ -525,7 +531,7 @@ module maison_market::audit_tests {
     #[test]
     #[expected_failure(abort_code = 11, location = maison_market::auction)]
     fun a2_and_the_seller_could_not_cancel() {
-        let (t, a) = opened_with_bid();
+        let (t, a) = opened_with_bid_bps(0);
         studio::burn(&sig(a), addr_of(t));
         auction::cancel(&sig(ALICE), a);
     }
@@ -1091,6 +1097,10 @@ module maison_market::audit_tests {
         assert!(owner_of(t) == CAROL, 3);
         // la proprietaria elimina l'opera; un'offerta rimasta aperta si ritira
         exchange::make_offer(&sig(BOB), t, 1000, 5000);
+        // studio v6: per eliminarla Carol compra prima il diritto di royalty da Alice (codice 34 altrimenti)
+        fund(CAROL, 10_000_000);
+        studio::list_right(&sig(ALICE), utf8(b"a"), 10_000_000);
+        studio::buy_right(&sig(CAROL), utf8(b"a"), 10_000_000);
         studio::burn(&sig(CAROL), addr_of(t));
         exchange::cancel_offer(&sig(BOB), exchange::last_offer());
         assert!(bal(BOB) == 108500 && !studio::is_artwork(addr_of(t)), 4);

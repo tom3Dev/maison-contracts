@@ -816,16 +816,28 @@ module maison::v2_tests {
         assert!(creator == @0x123, 3);
     }
 
-    // Venduta e poi eliminata dal nuovo proprietario: la quota del creatore resta del primo creatore.
+    // Studio v6 (19 dic): venduta, il nuovo proprietario NON la elimina se il diritto di royalty è ancora del
+    // creatore (le royalty future del creatore sparirebbero).
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    #[expected_failure(abort_code = 34, location = maison::studio)]
+    fun buyer_cannot_burn_while_creator_holds_the_right(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", b"", false, 250, 0);
+        object::transfer(user, obj(tok), @0x456);
+        studio::burn(buyer, tok);
+    }
+
+    // Senza royalty del creatore il diritto non rende nulla: il nuovo proprietario può eliminarla, e la quota
+    // della Maison già arrivata resta ritirabile.
     #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
     fun drawer_can_be_emptied_after_burn_by_buyer(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
         let sk = key_setup(fx, publisher);
-        let tok = mint_c(&sk, user, b"a1", b"", false, 250, 0);
+        let tok = mint_c(&sk, user, b"a1", b"", false, 0, 0);
         pay(studio::drawer_of(s(b"a1")), 400);
         object::transfer(user, obj(tok), @0x456);
         studio::burn(buyer, tok);
-        studio::withdraw_royalties(user, s(b"a1"), apt());
-        assert!(bal(@maison) == 200 && bal(@0x123) == 200 && bal(@0x456) == 0, 0);
+        studio::withdraw_maison_royalties(publisher, s(b"a1"));
+        assert!(bal(@maison) == 400 && bal(@0x123) == 0 && bal(@0x456) == 0, 0);
     }
 
     #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]

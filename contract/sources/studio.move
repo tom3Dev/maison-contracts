@@ -9,7 +9,8 @@
 /// 3. edit: solo il proprietario attuale di un'opera modificabile, con commissione.
 /// 4. refund: se il lavoro non riesce, l'amministratore restituisce l'inizio lavoro a chi l'ha pagato.
 ///    Una commissione rimborsata non si può più coniare né pagare di nuovo.
-/// 5. burn: SOLO il proprietario attuale elimina un'opera coniata (l'amministratore non può).
+/// 5. burn: SOLO il proprietario attuale elimina un'opera coniata (l'amministratore non può); dalla versione 6
+///    solo se il diritto di royalty è anche suo (o la royalty del creatore è 0).
 ///    Un'opera eliminata non si può coniare di nuovo.
 /// 6. set_paused / pause: l'amministratore può fermare e riaprire start_work, mint ed edit; un
 ///    "guardiano" scelto da lui può SOLO fermare (mai riaprire, mai altro). Mai rimborsi, eliminazioni,
@@ -18,7 +19,8 @@
 ///    anche la quota della Maison all'amministratore; l'amministratore può ritirare da solo la quota
 ///    della Maison (withdraw_maison_royalties). I conti sono cumulativi: a ciascuno spetta il totale
 ///    mai arrivato nel cassetto per la sua quota, meno quanto ha già preso.
-///    Il diritto passa di mano SOLO con la vendita a prezzo fisso (list_right, buy_right; da 0,1 APT,
+///    Il diritto passa di mano SOLO con la vendita a prezzo fisso (list_right o, dalla v6, list_right_to riservata a
+///    un solo indirizzo; buy_right; da 0,1 APT,
 ///    1% alla Maison): niente regali, così la commissione non si aggira. Prima del cambio di titolare
 ///    il cassetto si salda: il vecchio titolare prende tutto quello maturato fin lì, il nuovo solo le
 ///    royalty future. Un'opera eliminata non ha più vendita del diritto (burn toglie quella in corso);
@@ -120,6 +122,12 @@ module maison::studio {
     // 32 non si usa più (era E_BAD_RECIPIENT del regalo del diritto, tolto prima della pubblicazione).
     /// Opera eliminata: il suo diritto di royalty non si mette più in vendita né si compra.
     const E_ARTWORK_BURNED: u64 = 33;
+    /// Il diritto di royalty di quest'opera è di un'altra persona: chi possiede l'opera non può eliminarla.
+    const E_RIGHT_ELSEWHERE: u64 = 34;
+    /// Vendita riservata: l'indirizzo scelto non è valido (0x0, la soffitta, il cassetto o il titolare stesso).
+    const E_BAD_BUYER: u64 = 35;
+    /// Il diritto è in vendita riservata a un altro indirizzo.
+    const E_RESERVED: u64 = 36;
 
     // Domini nuovi rispetto al contratto di testnet (START_V1, MINT_V2, EDIT_V1):
     // una firma fatta per la versione 1 non vale mai per la versione 2.
@@ -183,6 +191,7 @@ module maison::studio {
         taken_maison: u128,                // octas già usciti verso la Maison
         taken_holder: u128,                // octas già usciti verso i titolari (tutti, anche i precedenti)
         listing: Option<u64>,              // prezzo in vendita del diritto (none = non in vendita)
+        reserved: Option<address>,         // v6: vendita riservata a questo indirizzo (none = per chiunque)
     }
 
     // Dentro ogni token: chi l'ha commissionata, lo strumento per eliminarla e,
@@ -239,6 +248,10 @@ module maison::studio {
     #[event]
     /// Diritto di royalty messo in vendita (o prezzo cambiato).
     struct RightListed has drop, store { artwork_id: String, holder: address, price: u64 }
+
+    #[event]
+    /// v6: la vendita appena messa è riservata a `buyer` (esce insieme a RightListed).
+    struct RightReserved has drop, store { artwork_id: String, holder: address, price: u64, buyer: address }
 
     #[event]
     /// Vendita tolta: dal titolare, oppure da sola alla vendita del diritto o all'eliminazione dell'opera.
@@ -463,7 +476,7 @@ module maison::studio {
         move_to(&object::generate_signer(&dref), Drawer {
             extend: object::generate_extend_ref(&dref), artwork_id, creator: owner, holder: owner,
             maison_bps: MAISON_ROYALTY_BPS, creator_bps: royalty_bps,
-            taken_maison: 0, taken_holder: 0, listing: option::none(),
+            taken_maison: 0, taken_holder: 0, listing: option::none(), reserved: option::none(),
         });
         // Royalty fissata qui per sempre: Maison + creatore, pagata al cassetto.
         let r = option::some(royalty::create(MAISON_ROYALTY_BPS + royalty_bps, BPS, drawer));
@@ -522,10 +535,19 @@ module maison::studio {
     /// Toglie tutto quello che il contratto tiene per il token, poi il token stesso (oggetto compreso).
     /// L'id dell'opera passa da "minted" a "burned": non si conia di nuovo, nemmeno con una firma valida.
     /// Toglie anche la vendita del diritto di royalty, se c'è (i ritiri dal cassetto restano aperti).
+    /// Studio v6: se la royalty del creatore è > 0, chi elimina deve essere anche il titolare del diritto
+    /// (E_RIGHT_ELSEWHERE): le royalty future di un'altra persona non spariscono senza di lei. Vedi can_burn.
     public entry fun burn(owner: &signer, token_addr: address) acquires House, Artwork, Canvas, Drawer {
         let who = signer::address_of(owner);
         assert!(exists<Artwork>(token_addr), E_NOT_MAISON);
         assert!(object::owner(object::address_to_object<Token>(token_addr)) == who, E_NOT_OWNER);
+        // Decisione di progetto (19 dic): se il diritto di royalty è di un'altra persona, chi possiede l'opera non
+        // la elimina (le royalty future di quella persona sparirebbero). Con royalty del creatore a 0 il diritto
+        // non rende nulla: si può eliminare.
+        {
+            let d = borrow_global<Drawer>(drawer_address(&borrow_global<Artwork>(token_addr).artwork_id));
+            assert!(d.creator_bps == 0 || d.holder == who, E_RIGHT_ELSEWHERE);
+        };
         let Artwork { artwork_id, commissioner: _, edits: _, mutator: _, burner } = move_from<Artwork>(token_addr);
         let Canvas { data: _ } = move_from<Canvas>(token_addr);  // lo spazio del disegno torna libero
         let house = borrow_global_mut<House>(@maison);
@@ -534,6 +556,7 @@ module maison::studio {
         let d = borrow_global_mut<Drawer>(drawer_address(&artwork_id));
         if (option::is_some(&d.listing)) {
             d.listing = option::none();
+            d.reserved = option::none();
             event::emit(RightUnlisted { artwork_id, holder: d.holder });
         };
         token::burn(burner);
@@ -643,6 +666,7 @@ module maison::studio {
         let d = borrow_global_mut<Drawer>(drawer);
         if (option::is_some(&d.listing)) {
             d.listing = option::none();
+            d.reserved = option::none();
             event::emit(RightUnlisted { artwork_id: d.artwork_id, holder: d.holder });
         };
         d.holder = to;
@@ -654,8 +678,29 @@ module maison::studio {
         check_holder(holder, drawer);
         check_not_burned(&artwork_id);
         assert!(price >= MIN_RIGHT_PRICE && price <= MAX_RIGHT_PRICE, E_BAD_PRICE);
-        borrow_global_mut<Drawer>(drawer).listing = option::some(price);
+        let d = borrow_global_mut<Drawer>(drawer);
+        d.listing = option::some(price);
+        d.reserved = option::none();       // una vendita per tutti toglie una riserva di prima
         event::emit(RightListed { artwork_id, holder: signer::address_of(holder), price });
+    }
+
+    /// Studio v6 (19 dic): vendita RISERVATA a un solo indirizzo, allo stesso prezzo minimo e con la stessa 1%
+    /// alla Maison. La usa il titolare quando vuole vendere a una persona sola, e il sito quando il titolare accetta
+    /// un'offerta: l'offerta non blocca APT da nessuna parte (il contratto non custodisce niente), la compera la
+    /// completa chi ha offerto con buy_right. Sostituisce una vendita di prima; unlist_right la toglie.
+    public entry fun list_right_to(holder: &signer, artwork_id: String, price: u64, buyer: address)
+    acquires House, Drawer {
+        let drawer = drawer_checked(&artwork_id);
+        check_holder(holder, drawer);
+        check_not_burned(&artwork_id);
+        assert!(price >= MIN_RIGHT_PRICE && price <= MAX_RIGHT_PRICE, E_BAD_PRICE);
+        let who = signer::address_of(holder);
+        assert!(buyer != @0x0 && buyer != NOBODY && buyer != drawer && buyer != who, E_BAD_BUYER);
+        let d = borrow_global_mut<Drawer>(drawer);
+        d.listing = option::some(price);
+        d.reserved = option::some(buyer);
+        event::emit(RightListed { artwork_id, holder: who, price });
+        event::emit(RightReserved { artwork_id, holder: who, price, buyer });
     }
 
     /// Toglie il diritto dalla vendita.
@@ -665,6 +710,7 @@ module maison::studio {
         let d = borrow_global_mut<Drawer>(drawer);
         assert!(option::is_some(&d.listing), E_NOT_LISTED);
         d.listing = option::none();
+        d.reserved = option::none();
         event::emit(RightUnlisted { artwork_id, holder: signer::address_of(holder) });
     }
 
@@ -674,12 +720,13 @@ module maison::studio {
         let drawer = drawer_checked(&artwork_id);
         check_not_burned(&artwork_id);     // burn toglie già la vendita: questo è un controllo in più
         let who = signer::address_of(buyer);
-        let (seller, listing) = {
+        let (seller, listing, reserved) = {
             let d = borrow_global<Drawer>(drawer);
-            (d.holder, d.listing)
+            (d.holder, d.listing, d.reserved)
         };
         assert!(option::is_some(&listing), E_NOT_LISTED);
         assert!(*option::borrow(&listing) == price, E_WRONG_PRICE);
+        assert!(option::is_none(&reserved) || *option::borrow(&reserved) == who, E_RESERVED);
         assert!(who != seller, E_SAME_HOLDER);
         settle(drawer, true, who);         // il maturato al venditore, prima del cambio
         change_holder(drawer, who);        // toglie anche la vendita
@@ -816,6 +863,16 @@ module maison::studio {
     }
 
     #[view]
+    /// Vero se `who` può eliminare l'opera adesso (studio v6): possiede il token e il diritto di royalty è suo,
+    /// oppure la royalty del creatore è 0. Falso per un indirizzo che non è un'opera viva di questo contratto.
+    public fun can_burn(token_addr: address, who: address): bool acquires Artwork, Drawer {
+        if (!exists<Artwork>(token_addr)) return false;
+        if (object::owner(object::address_to_object<Token>(token_addr)) != who) return false;
+        let d = borrow_global<Drawer>(drawer_address(&borrow_global<Artwork>(token_addr).artwork_id));
+        d.creator_bps == 0 || d.holder == who
+    }
+
+    #[view]
     /// Quanto si ritirerebbe adesso: (al titolare, alla Maison), in octas di APT.
     public fun royalty_due(artwork_id: String): (u64, u64) acquires Drawer {
         let drawer = drawer_checked(&artwork_id);
@@ -834,6 +891,12 @@ module maison::studio {
     /// Prezzo in vendita del diritto di royalty (none = non in vendita).
     public fun right_listing(artwork_id: String): Option<u64> acquires Drawer {
         borrow_global<Drawer>(drawer_checked(&artwork_id)).listing
+    }
+
+    #[view]
+    /// v6: a chi è riservata la vendita del diritto (none = a chiunque, o non in vendita).
+    public fun right_reserved_for(artwork_id: String): Option<address> acquires Drawer {
+        borrow_global<Drawer>(drawer_checked(&artwork_id)).reserved
     }
 
     #[view]
@@ -928,6 +991,11 @@ module maison::studio {
     #[test_only]
     public fun right_listed_event(artwork_id: String, holder: address, price: u64): RightListed {
         RightListed { artwork_id, holder, price }
+    }
+
+    #[test_only]
+    public fun right_reserved_event(artwork_id: String, holder: address, price: u64, buyer: address): RightReserved {
+        RightReserved { artwork_id, holder, price, buyer }
     }
 
     #[test_only]

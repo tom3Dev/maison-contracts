@@ -10,8 +10,8 @@ This repository holds the exact source of the contracts that are live, together 
 
 | Package | What it does | Address |
 |---|---|---|
-| `maison` (`contract/`) | Studio: commission fees, minting, edits, burning, royalty rights | `0x8cd6b018f5fe7e92cd01b9cccdd95b9385a47439371578412dd4c302af99c8f2` |
-| `maison_market` (`market/`) | Market: fixed price, offers, timed and live auctions | `0xe81da03a7d36b724d327e53b097690657413892b95b5b395b2b2fccbbca37ef4` |
+| `maison` (`contract/`) | Studio: commission fees, minting, edits, burning, royalty rights | `0x08e8627f4558202965dfb4424e095e218d225f2922dac6943fb58a6317f57080` (v6) |
+| `maison_market` (`market/`) | Market: fixed price, offers, timed and live auctions | `0xda7622b95e08e08d2c643e44d7be9bd58b56fee4fd469b042e6b19a1955d9532` (v7) |
 
 Both packages are published with `upgrade_policy = "immutable"`. Nobody can change their code after publishing, not even us. A new version means a new package at a new address.
 
@@ -25,7 +25,7 @@ Both packages are published with `upgrade_policy = "immutable"`. Nobody can chan
    - the creator royalty, from 0 to 10%.
 3. **The drawing is on-chain.** Each token carries a `Canvas` resource with the compressed drawing (zlib SVG, or compact brush strokes), up to 60,000 bytes. The site signs the SHA3-256 hash of those bytes, so nobody can mint or edit with a different drawing.
 4. **`edit`.** Only the current owner can edit, only editable artworks can be edited, and each edit has a fee.
-5. **`burn`.** Only the current owner can delete their artwork. The admin cannot burn anyone's artwork. A burned artwork can never be minted again.
+5. **`burn`.** Only the current owner can delete their artwork, and only while they also hold its royalty right, or when the creator share is 0 (`can_burn`): an owner cannot cut off someone else's royalties. The admin cannot burn anyone's artwork. A burned artwork can never be minted again.
 6. **`refund`.** If a commission fails, the admin returns the opening fee to whoever paid it, from the admin's own account. The refund is the exact recorded amount, to the exact wallet that paid, and happens once. A refunded commission can never be minted or paid again.
 7. **Royalties.**
    - Every artwork pays a single on-chain royalty: **2.5% to Maison plus the creator share (0–10%)**. It goes to a per-artwork *drawer*.
@@ -33,6 +33,7 @@ Both packages are published with `upgrade_policy = "immutable"`. Nobody can chan
    - The accounting is cumulative: each party can take the total that ever reached the drawer for their share, minus what they already took.
 8. **Royalty right.** The creator share belongs to the *right holder*, who at first is the creator.
    - The right changes hands only through a fixed-price sale (`list_right` and `buy_right`), priced between 0.1 APT and 10M APT, with a 1% Maison fee. It cannot be given away, so the fee cannot be bypassed.
+   - `list_right_to` reserves the sale for one buyer (`right_reserved_for`): nobody else can buy it.
    - Before the holder changes, the drawer is settled: the old holder gets everything earned so far, and the new holder gets only future royalties.
 9. **`send_to_attic`.** Sends up to 50 objects you own to an address that belongs to nobody. Live artworks of this contract are excluded; use `burn` for those.
 10. **Admin powers.** The admin can do the following, and nothing else:
@@ -60,7 +61,8 @@ The market trades only Maison.apt artworks: it checks `studio::is_artwork` on ev
   - timed auctions last from 1 hour to 30 days;
   - live auctions last from 30 seconds to 24 hours;
   - a late bid extends the auction, by at most 24 hours in total.
-- **`bid_up_to`** places a bid with a maximum. If the minimum has moved past your maximum, or the auction ended or closed in the meantime, the transaction does not fail: it records why it missed (`BidMissed`).
+- **The minimum raise** of an auction cannot be higher than its starting bid.
+- **`bid_up_to`** places a bid with a maximum. On a live auction, a maximum that reaches the buy-now price buys the artwork at that price. If the minimum has moved past your maximum, or the auction ended or closed in the meantime, the transaction does not fail: it records why it missed (`BidMissed`).
 
 The comments in the source are in Italian; names and error codes are in English.
 
@@ -73,7 +75,7 @@ aptos move test --package-dir contract
 aptos move test --package-dir market
 ```
 
-Expected result: `contract` 368/368 and `market` 291/291.
+Expected result: `contract` 387/387 and `market` 297/297.
 
 The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f07e4d37` of `aptos-labs/aptos-framework`.
 
@@ -84,10 +86,6 @@ The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f0
 - Every confirmed issue was fixed and became a permanent test. You can find them in `contract/tests/attack_tests.move`, `contract/tests/audit_tests.move`, `contract/tests/review_v5_tests.move` and `market/tests/audit_tests.move`.
 - This is not a substitute for an audit. We will run another strict review before mainnet.
 
-**Known limitations of the current version**, to be addressed in the next one:
-
-- An auction's minimum increment is not capped relative to the reserve price.
-- When an artwork is burned by its owner, any sale of its royalty right is cancelled without the right holder's consent. Royalties already earned stay withdrawable.
-- On live auctions, the maximum in `bid_up_to` can be set above the buy-now price.
+**Fixed in this version** (studio v6, market v7): the minimum raise is capped by the starting bid; an owner can no longer burn an artwork whose royalty right belongs to someone else; on live auctions a `bid_up_to` maximum that reaches the buy-now price buys the artwork.
 
 If you find a problem, please open an issue, or write to **info@maisonapt.app** for anything sensitive.

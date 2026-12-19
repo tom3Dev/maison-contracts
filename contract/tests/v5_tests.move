@@ -872,12 +872,211 @@ module maison::v5_tests {
     fun burn_removes_right_listing(fx: &signer, publisher: &signer, user: &signer, owner2: &signer) {
         let sk = key_setup(fx, publisher);
         let tok = mint_c(&sk, user, b"a1", 250);
-        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        let _ = owner2;
         studio::list_right(user, s(b"a1"), P);
-        studio::burn(owner2, tok);
+        studio::burn(user, tok);   // studio v6: elimina solo chi tiene opera E diritto (o royalty del creatore 0)
         assert!(option::is_none(&studio::right_listing(s(b"a1"))), 0);
         assert!(event::was_event_emitted(&studio::right_unlisted_event(s(b"a1"), @0x123)), 1);
         assert!(holder_of(b"a1") == @0x123, 2);
+    }
+
+    // Studio v6 (19 dic): il diritto è di un'altra persona -> chi tiene l'opera non la elimina (34), e nulla cambia.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    #[expected_failure(abort_code = 34, location = maison::studio)]
+    fun owner_cannot_burn_when_right_was_sold(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 250);
+        fund(@0x456, P);
+        studio::list_right(user, s(b"a1"), P);
+        studio::buy_right(buyer, s(b"a1"), P);
+        studio::burn(user, tok);
+    }
+
+    // Opera regalata, diritto rimasto al creatore: il nuovo proprietario non la elimina (34).
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, owner2 = @0x456)]
+    #[expected_failure(abort_code = 34, location = maison::studio)]
+    fun new_owner_cannot_burn_creators_right(fx: &signer, publisher: &signer, user: &signer, owner2: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 1000);
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        studio::burn(owner2, tok);
+    }
+
+    // Royalty del creatore a 0: il diritto non rende nulla, chi tiene l'opera la elimina anche se il titolare è un altro.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, owner2 = @0x456)]
+    fun new_owner_burns_when_creator_royalty_is_zero(fx: &signer, publisher: &signer, user: &signer, owner2: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 0);
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        studio::burn(owner2, tok);
+        assert!(!object::is_object(tok), 0);
+    }
+
+    // ===== v6: vendita del diritto riservata a un indirizzo (anche per accettare un'offerta) =====
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    fun reserved_sale_only_that_buyer(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        assert!(studio::right_reserved_for(s(b"a1")) == option::some(@0x456), 0);
+        assert!(event::was_event_emitted(&studio::right_reserved_event(s(b"a1"), @0x123, P, @0x456)), 1);
+        assert!(event::was_event_emitted(&studio::right_listed_event(s(b"a1"), @0x123, P)), 2);
+        fund(@0x456, P);
+        studio::buy_right(buyer, s(b"a1"), P);
+        assert!(holder_of(b"a1") == @0x456, 3);
+        assert!(option::is_none(&studio::right_listing(s(b"a1"))) && option::is_none(&studio::right_reserved_for(s(b"a1"))), 4);
+        assert!(bal(@0x123) == P - P / 100 && bal(@maison) == P / 100, 5);   // stessa 1% della vendita normale
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, other = @0x789)]
+    #[expected_failure(abort_code = 36, location = maison::studio)]
+    fun reserved_sale_refuses_anyone_else(fx: &signer, publisher: &signer, user: &signer, other: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        fund(@0x789, P);
+        studio::buy_right(other, s(b"a1"), P);
+    }
+
+    // Una vendita per tutti dopo la riserva la toglie; unlist toglie tutto; una nuova riserva sostituisce la vecchia.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, other = @0x789)]
+    fun reserve_then_public_then_reserve_again(fx: &signer, publisher: &signer, user: &signer, other: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        studio::list_right(user, s(b"a1"), 2 * P);
+        assert!(option::is_none(&studio::right_reserved_for(s(b"a1"))), 0);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        studio::list_right_to(user, s(b"a1"), P, @0x789);
+        assert!(studio::right_reserved_for(s(b"a1")) == option::some(@0x789), 1);
+        studio::unlist_right(user, s(b"a1"));
+        assert!(option::is_none(&studio::right_listing(s(b"a1"))) && option::is_none(&studio::right_reserved_for(s(b"a1"))), 2);
+        studio::list_right(user, s(b"a1"), P);
+        fund(@0x789, P);
+        studio::buy_right(other, s(b"a1"), P);       // per tutti: nessuna riserva rimasta
+        assert!(holder_of(b"a1") == @0x789, 3);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 35, location = maison::studio)]
+    fun reserve_to_self_refused(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x123);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 35, location = maison::studio)]
+    fun reserve_to_zero_refused(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x0);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 35, location = maison::studio)]
+    fun reserve_to_attic_refused(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 35, location = maison::studio)]
+    fun reserve_to_drawer_refused(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, studio::drawer_of(s(b"a1")));
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, thief = @0x789)]
+    #[expected_failure(abort_code = 23, location = maison::studio)]
+    fun only_holder_reserves(fx: &signer, publisher: &signer, user: &signer, thief: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(thief, s(b"a1"), P, @0x789);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 26, location = maison::studio)]
+    fun reserved_price_floor(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P - 1, @0x456);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    #[expected_failure(abort_code = 33, location = maison::studio)]
+    fun no_reserved_sale_after_burn(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 250);
+        studio::burn(user, tok);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+    }
+
+    // Burn toglie anche la riserva; il prezzo sbagliato non passa nemmeno per l'indirizzo riservato.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123)]
+    fun burn_clears_reservation(fx: &signer, publisher: &signer, user: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        studio::burn(user, tok);
+        assert!(option::is_none(&studio::right_reserved_for(s(b"a1"))), 0);
+    }
+
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    #[expected_failure(abort_code = 25, location = maison::studio)]
+    fun reserved_buyer_must_pay_the_listed_price(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::list_right_to(user, s(b"a1"), 2 * P, @0x456);
+        fund(@0x456, 2 * P);
+        studio::buy_right(buyer, s(b"a1"), P);
+    }
+
+    // La pausa non ferma la vendita riservata (come tutto il resto delle royalty).
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    fun reserved_sale_works_while_paused(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        mint_c(&sk, user, b"a1", 250);
+        studio::set_paused(publisher, true);
+        studio::list_right_to(user, s(b"a1"), P, @0x456);
+        fund(@0x456, P);
+        studio::buy_right(buyer, s(b"a1"), P);
+        assert!(holder_of(b"a1") == @0x456, 0);
+    }
+
+    // can_burn dice esattamente quello che burn accetta.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    fun can_burn_matches_burn(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 250);
+        let free = mint_c(&sk, user, b"a2", 0);
+        assert!(studio::can_burn(tok, @0x123) && !studio::can_burn(tok, @0x456), 0);
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        object::transfer(user, object::address_to_object<Token>(free), @0x456);
+        assert!(!studio::can_burn(tok, @0x456) && !studio::can_burn(tok, @0x123), 1);   // opera a uno, diritto all'altro
+        assert!(studio::can_burn(free, @0x456), 2);                                      // royalty del creatore 0
+        fund(@0x456, P);
+        studio::list_right(user, s(b"a1"), P);
+        studio::buy_right(buyer, s(b"a1"), P);
+        assert!(studio::can_burn(tok, @0x456), 3);
+        studio::burn(buyer, tok);
+        assert!(!studio::can_burn(tok, @0x456) && !studio::can_burn(@0xdead, @0x456), 4);   // eliminata / non un'opera
+    }
+
+    // Chi ha comprato opera E diritto la elimina; i ritiri del cassetto restano aperti.
+    #[test(fx = @aptos_framework, publisher = @maison, user = @0x123, buyer = @0x456)]
+    fun owner_with_right_can_burn(fx: &signer, publisher: &signer, user: &signer, buyer: &signer) {
+        let sk = key_setup(fx, publisher);
+        let tok = mint_c(&sk, user, b"a1", 250);
+        fund(@0x456, P);
+        studio::list_right(user, s(b"a1"), P);
+        studio::buy_right(buyer, s(b"a1"), P);
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        studio::burn(buyer, tok);
+        assert!(!object::is_object(tok), 0);
     }
 
     // burn senza vendita in corso: nessun RightUnlisted.
@@ -936,7 +1135,8 @@ module maison::v5_tests {
         fund(@0x456, P);
         studio::list_right(user, s(b"a1"), P);
         studio::buy_right(buyer, s(b"a1"), P);
-        studio::burn(user, tok);
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);   // studio v6: opera e diritto insieme
+        studio::burn(buyer, tok);
         pay(studio::drawer_of(s(b"a1")), 10);
         studio::withdraw_royalties(buyer, s(b"a1"), apt());
         assert!(bal(@0x456) == 5, 0);
@@ -961,8 +1161,9 @@ module maison::v5_tests {
         studio::list_right(user, s(b"a1"), P);
         studio::buy_right(buyer, s(b"a1"), P);
         assert!(holder_of(b"a1") == @0x456, 1);
-        // in pausa anche l'eliminazione e i ritiri dopo
-        studio::burn(user, tok);
+        // in pausa anche l'eliminazione e i ritiri dopo (studio v6: chi elimina tiene opera e diritto)
+        object::transfer(user, object::address_to_object<Token>(tok), @0x456);
+        studio::burn(buyer, tok);
         pay(drawer, 10);
         studio::withdraw_royalties(buyer, s(b"a1"), apt());
         let cref = object::create_object(@0x123);

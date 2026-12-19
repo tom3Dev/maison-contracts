@@ -155,4 +155,82 @@ module maison_market::bid_up_to_tests {
         let (_, _, _, _, _, end, _) = auction::auction_info(a);
         end
     }
+
+    // ===== Studio v6 / mercato v7 (19 dic, red team) =====
+
+    #[test]
+    #[expected_failure(abort_code = 16, location = maison_market::auction)]
+    // Trappola del rilancio: rilancio minimo più alto della riserva -> l'asta non si crea.
+    fun increment_above_reserve_is_refused() {
+        start_with_fee(250);
+        let t = mint(b"a", ALICE, 250);
+        auction::create(&sig(ALICE), t, 10, 50000, START, END, 300, 3600, 500);
+    }
+
+    #[test]
+    #[expected_failure(abort_code = 16, location = maison_market::auction)]
+    // Lo stesso tetto vale per l'asta in diretta.
+    fun live_increment_above_reserve_is_refused() {
+        start_with_fee(250);
+        let t = mint(b"a", ALICE, 250);
+        live::create(&sig(ALICE), t, 1000, 1001, 0, 600, 0, 0, 5000, 500);
+    }
+
+    #[test]
+    // Rilancio uguale alla riserva: ammesso (il limite è "al più la riserva").
+    fun increment_equal_to_reserve_is_allowed() {
+        start_with_fee(250);
+        let t = mint(b"a", ALICE, 250);
+        auction::create(&sig(ALICE), t, 1000, 1000, START, END, 300, 3600, 500);
+        assert!(auction::is_auction(auction::last_auction()), 0);
+    }
+
+    #[test]
+    // Il caso del red team: col rilancio la trappola non rende più. Riserva 10: chi punta 10 col massimo
+    // predefinito (cifra + 2 rilanci) paga al più 30, non 100.010.
+    fun increment_trap_is_bounded() {
+        start_with_fee(250);
+        fund(BOB, 100000);
+        fund(CAROL, 100000);
+        let t = mint(b"a", ALICE, 250);
+        auction::create(&sig(ALICE), t, 10, 10, START, END, 300, 3600, 500);
+        let a = auction::last_auction();
+        at(START);
+        auction::bid_up_to(&sig(CAROL), a, 10, 10);          // il complice arriva un attimo prima
+        auction::bid_up_to(&sig(BOB), a, 10, 10 + 2 * 10);  // la vittima entra al minimo nuovo
+        let (who, top) = auction::top_bid(a);
+        assert!(who == BOB && top == 20 && bal(BOB) == 100000 - 20, 0);
+    }
+
+    #[test]
+    // Asta in diretta: compra subito 1.500, rilancio 1.000. Dopo la prima puntata il minimo è 2.000, sopra il
+    // compra subito. Chi firma un massimo di 1.600 (copre il compra subito) COMPRA a 1.500, mai di più.
+    fun bid_up_to_buys_now_when_minimum_passed_buy_now() {
+        start_with_fee(250);
+        fund(BOB, 100000);
+        fund(CAROL, 100000);
+        let t = mint(b"a", ALICE, 250);
+        live::create(&sig(ALICE), t, 1000, 1000, 0, 600, 0, 0, 1500, 500);
+        let a = auction::last_auction();
+        auction::bid_up_to(&sig(BOB), a, 1000, 1000);
+        auction::bid_up_to(&sig(CAROL), a, 1100, 1600);
+        assert!(owner_of(t) == CAROL && bal(CAROL) == 100000 - 1500 && bal(BOB) == 100000, 0);
+        let (n, _, _) = auction::missed_events();
+        assert!(n == 0, 1);
+    }
+
+    #[test]
+    // Massimo sotto il compra subito e sotto il minimo: resta una puntata mancata, niente APT.
+    fun bid_up_to_below_buy_now_and_minimum_misses() {
+        start_with_fee(250);
+        fund(BOB, 100000);
+        fund(CAROL, 100000);
+        let t = mint(b"a", ALICE, 250);
+        live::create(&sig(ALICE), t, 1000, 1000, 0, 600, 0, 0, 1500, 500);
+        let a = auction::last_auction();
+        auction::bid_up_to(&sig(BOB), a, 1000, 1000);
+        auction::bid_up_to(&sig(CAROL), a, 1100, 1400);
+        let (n, reason, _) = auction::missed_events();
+        assert!(n == 1 && reason == 1 && bal(CAROL) == 100000 && owner_of(t) != CAROL, 0);
+    }
 }
