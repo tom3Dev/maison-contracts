@@ -1,0 +1,23 @@
+[package]
+name = "maison"
+version = "5.0.0"
+authors = []
+upgrade_policy = "immutable"
+
+[addresses]
+maison = "_"
+
+[dev-addresses]
+maison = "0xCAFE"
+
+[dependencies.AptosFramework]
+git = "https://github.com/aptos-labs/aptos-framework.git"
+rev = "4f0d278f806da6d7006f98f43a66f774f07e4d37"  # commit verificato nell audit del 9 dic
+subdir = "aptos-framework"
+
+[dependencies.AptosTokenObjects]
+git = "https://github.com/aptos-labs/aptos-framework.git"
+rev = "4f0d278f806da6d7006f98f43a66f774f07e4d37"  # commit verificato nell audit del 9 dic
+subdir = "aptos-token-objects"
+
+[dev-dependencies]

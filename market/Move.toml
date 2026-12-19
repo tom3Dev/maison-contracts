@@ -1,0 +1,29 @@
+[package]
+name = "maison_market"
+version = "1.0.0"
+authors = []
+upgrade_policy = "immutable"
+
+[addresses]
+maison_market = "_"
+maison = "_"            # indirizzo del contratto di conio (maison::studio), già pubblicato
+
+[dev-addresses]
+maison_market = "0xBEEF"
+maison = "0xCAFE"
+
+# Il contratto di conio: il mercato accetta solo le sue opere (studio::is_artwork).
+[dependencies.maison]
+local = "../contract"
+
+[dependencies.AptosFramework]
+git = "https://github.com/aptos-labs/aptos-framework.git"
+rev = "4f0d278f806da6d7006f98f43a66f774f07e4d37"  # stesso commit di contract/Move.toml
+subdir = "aptos-framework"
+
+[dependencies.AptosTokenObjects]
+git = "https://github.com/aptos-labs/aptos-framework.git"
+rev = "4f0d278f806da6d7006f98f43a66f774f07e4d37"  # stesso commit di contract/Move.toml
+subdir = "aptos-token-objects"
+
+[dev-dependencies]

@@ -1,0 +1,93 @@
+# Maison.apt contracts
+
+These are the Move smart contracts behind [Maison.apt](https://maisonapt.app). In Maison.apt, Giotto, an AI painter, paints artworks on commission, and they are minted as NFTs on Aptos. The collectors then trade them in the Maison market.
+
+This repository holds the exact source of the contracts that are live, together with every test we run against them. It is public so that anyone can read the rules that govern their artworks and their money.
+
+> **Status: Aptos testnet only.** Maison.apt has not launched on mainnet. **These contracts have not had a professional audit.** See [Security](#security) below.
+
+## Deployed contracts (testnet)
+
+| Package | What it does | Address |
+|---|---|---|
+| `maison` (`contract/`) | Studio: commission fees, minting, edits, burning, royalty rights | `0x8cd6b018f5fe7e92cd01b9cccdd95b9385a47439371578412dd4c302af99c8f2` |
+| `maison_market` (`market/`) | Market: fixed price, offers, timed and live auctions | `0xe81da03a7d36b724d327e53b097690657413892b95b5b395b2b2fccbbca37ef4` |
+
+Both packages are published with `upgrade_policy = "immutable"`. Nobody can change their code after publishing, not even us. A new version means a new package at a new address.
+
+## How it works
+
+### Studio (`contract/sources/studio.move`)
+
+1. **`start_work`.** The user pays the opening fee before Giotto starts painting.
+2. **`mint`.** The user pays the closing fee and receives the artwork in their wallet. Two choices are made at mint and are fixed forever:
+   - whether the artwork can be edited later;
+   - the creator royalty, from 0 to 10%.
+3. **The drawing is on-chain.** Each token carries a `Canvas` resource with the compressed drawing (zlib SVG, or compact brush strokes), up to 60,000 bytes. The site signs the SHA3-256 hash of those bytes, so nobody can mint or edit with a different drawing.
+4. **`edit`.** Only the current owner can edit, only editable artworks can be edited, and each edit has a fee.
+5. **`burn`.** Only the current owner can delete their artwork. The admin cannot burn anyone's artwork. A burned artwork can never be minted again.
+6. **`refund`.** If a commission fails, the admin returns the opening fee to whoever paid it, from the admin's own account. The refund is the exact recorded amount, to the exact wallet that paid, and happens once. A refunded commission can never be minted or paid again.
+7. **Royalties.**
+   - Every artwork pays a single on-chain royalty: **2.5% to Maison plus the creator share (0–10%)**. It goes to a per-artwork *drawer*.
+   - The drawer belongs to nobody, so no one can move its funds except through `withdraw_royalties` and `withdraw_maison_royalties`.
+   - The accounting is cumulative: each party can take the total that ever reached the drawer for their share, minus what they already took.
+8. **Royalty right.** The creator share belongs to the *right holder*, who at first is the creator.
+   - The right changes hands only through a fixed-price sale (`list_right` and `buy_right`), priced between 0.1 APT and 10M APT, with a 1% Maison fee. It cannot be given away, so the fee cannot be bypassed.
+   - Before the holder changes, the drawer is settled: the old holder gets everything earned so far, and the new holder gets only future royalties.
+9. **`send_to_attic`.** Sends up to 50 objects you own to an address that belongs to nobody. Live artworks of this contract are excluded; use `burn` for those.
+10. **Admin powers.** The admin can do the following, and nothing else:
+    - refund commissions (point 6);
+    - withdraw only the Maison share of a drawer, never the right holder's share;
+    - pause and resume `start_work`, `mint` and `edit`. A *guardian* named by the admin can only pause;
+    - set the site's signing key;
+    - hand over the admin role in two steps (`offer_admin`, then `accept_admin`).
+
+    Refunds, royalty withdrawals, right sales, burning and the attic can **never** be paused.
+
+### Market (`market/sources/`)
+
+The market trades only Maison.apt artworks: it checks `studio::is_artwork` on every listing.
+
+| Module | What it does | Entry functions |
+|---|---|---|
+| `house` | Fee, pause, admin, escrow, payment split | `set_fee`, `set_fee_address`, `set_paused`, `offer_admin`, `accept_admin` |
+| `exchange` | Fixed price and offers | `list`, `buy`, `set_price`, `cancel`, `make_offer`, `accept_offer`, `cancel_offer` |
+| `auction` | Timed auctions (also the engine of live auctions) | `create`, `bid`, `bid_up_to`, `settle`, `cancel` |
+| `live` | Live auctions with optional buy-now | `create`, `buy_now` |
+
+- **Every sale pays the token's on-chain royalty first.** Then comes the market fee, currently 1% and capped at 5% by the code. The seller gets the rest. The three parts always add up to the price.
+- **Auction timing:**
+  - timed auctions last from 1 hour to 30 days;
+  - live auctions last from 30 seconds to 24 hours;
+  - a late bid extends the auction, by at most 24 hours in total.
+- **`bid_up_to`** places a bid with a maximum. If the minimum has moved past your maximum, or the auction ended or closed in the meantime, the transaction does not fail: it records why it missed (`BidMissed`).
+
+The comments in the source are in Italian; names and error codes are in English.
+
+## Run the tests
+
+Install the [Aptos CLI](https://aptos.dev/tools/aptos-cli/), then run from the repository root:
+
+```
+aptos move test --package-dir contract
+aptos move test --package-dir market
+```
+
+Expected result: `contract` 368/368 and `market` 291/291.
+
+The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f07e4d37` of `aptos-labs/aptos-framework`.
+
+## Security
+
+**No professional audit has been done.** Instead, these contracts went through repeated internal adversarial reviews, which looked for ways to steal funds, block royalties, abuse admin powers or break auctions.
+
+- Every confirmed issue was fixed and became a permanent test. You can find them in `contract/tests/attack_tests.move`, `contract/tests/audit_tests.move`, `contract/tests/review_v5_tests.move` and `market/tests/audit_tests.move`.
+- This is not a substitute for an audit. We will run another strict review before mainnet.
+
+**Known limitations of the current version**, to be addressed in the next one:
+
+- An auction's minimum increment is not capped relative to the reserve price.
+- When an artwork is burned by its owner, any sale of its royalty right is cancelled without the right holder's consent. Royalties already earned stay withdrawable.
+- On live auctions, the maximum in `bid_up_to` can be set above the buy-now price.
+
+If you find a problem, please open an issue, or write to **info@maisonapt.app** for anything sensitive.
