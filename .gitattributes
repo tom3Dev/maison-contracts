@@ -1,0 +1,3 @@
+# Keep the exact bytes published on chain (CRLF): aptos move verify-package compares sources byte for byte.
+*.move -text
+Move.toml -text

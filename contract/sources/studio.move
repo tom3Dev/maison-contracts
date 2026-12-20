@@ -529,7 +529,7 @@ module maison::studio {
     // ---------- 4. eliminazione di un conio ----------
     // CHI PUÒ ELIMINARE: SOLO il proprietario attuale del token. È l'unico controllo (E_NOT_OWNER)
     // e questa è l'unica funzione che usa il BurnRef: l'amministratore non ha nessuna strada per
-    // eliminare un'opera altrui (decisione di progetto dell'11 dic, che sostituisce quella del 10).
+    // eliminare un'opera altrui (decisione di Tommy dell'11 dic, che sostituisce quella del 10).
 
     /// Il proprietario attuale elimina la sua opera, per sempre. Non restituisce denaro.
     /// Toglie tutto quello che il contratto tiene per il token, poi il token stesso (oggetto compreso).

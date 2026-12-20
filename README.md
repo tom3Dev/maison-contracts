@@ -4,14 +4,29 @@ These are the Move smart contracts behind [Maison.apt](https://maisonapt.app). I
 
 This repository holds the exact source of the contracts that are live, together with every test we run against them. It is public so that anyone can read the rules that govern their artworks and their money.
 
-> **Status: Aptos testnet only.** Maison.apt has not launched on mainnet. **These contracts have not had a professional audit.** See [Security](#security) below.
+> **Status: live on Aptos mainnet.** **These contracts have not had a professional audit.** See [Security](#security) below.
 
-## Deployed contracts (testnet)
+## Deployed contracts (mainnet)
 
 | Package | What it does | Address |
 |---|---|---|
-| `maison` (`contract/`) | Studio: commission fees, minting, edits, burning, royalty rights | `0x08e8627f4558202965dfb4424e095e218d225f2922dac6943fb58a6317f57080` (v6) |
-| `maison_market` (`market/`) | Market: fixed price, offers, timed and live auctions | `0xda7622b95e08e08d2c643e44d7be9bd58b56fee4fd469b042e6b19a1955d9532` (v7) |
+| `maison` (`contract/`) | Studio: commission fees, minting, edits, burning, royalty rights | `0x6a72bd1d2cdc03757b6fc165483ffe9c1b0d087c21941568c0adf6214d41d4fb` |
+| `maison_market` (`market/`) | Market: fixed price, offers, timed and live auctions | `0x875312d4ccb30c13c86bf457b09655b4462da93a0565eef8f5deba889b7c2a33` |
+
+These are the only official Maison.apt contracts. Each package was published from its own single-use account. Admin of both, and receiver of the Maison fees and royalty share: `0x10d050e05d19968f7eb4d4e99a45167a43300d2db8386f653e3dd18f5f03db0b`. Studio guardian (can only pause): `0x476b66bb17799b2f1c176a835303d3f4f70cb372c3b33edb59590ed70dabee1f`.
+
+The same code was tested on testnet first, at studio `0x08e8627f4558202965dfb4424e095e218d225f2922dac6943fb58a6317f57080` (v6) and market `0xda7622b95e08e08d2c643e44d7be9bd58b56fee4fd469b042e6b19a1955d9532` (v7). Testnet artworks have no value.
+
+### Check the code yourself
+
+The source files in `contract/sources/` and `market/sources/` are byte-for-byte the ones stored on chain (with Windows line endings, kept by `.gitattributes`). With the Aptos CLI:
+
+```
+aptos move verify-package --package-dir contract --account 0x6a72bd1d2cdc03757b6fc165483ffe9c1b0d087c21941568c0adf6214d41d4fb --named-addresses maison=0x6a72bd1d2cdc03757b6fc165483ffe9c1b0d087c21941568c0adf6214d41d4fb --url https://api.mainnet.aptoslabs.com
+aptos move verify-package --package-dir market --account 0x875312d4ccb30c13c86bf457b09655b4462da93a0565eef8f5deba889b7c2a33 --named-addresses maison=0x6a72bd1d2cdc03757b6fc165483ffe9c1b0d087c21941568c0adf6214d41d4fb,maison_market=0x875312d4ccb30c13c86bf457b09655b4462da93a0565eef8f5deba889b7c2a33 --url https://api.mainnet.aptoslabs.com
+```
+
+Both should print `Successfully verified source of package`.
 
 Both packages are published with `upgrade_policy = "immutable"`. Nobody can change their code after publishing, not even us. A new version means a new package at a new address.
 
@@ -75,7 +90,7 @@ aptos move test --package-dir contract
 aptos move test --package-dir market
 ```
 
-Expected result: `contract` 387/387 and `market` 297/297.
+Expected result: `contract` 387/387 and `market` 308/308.
 
 The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f07e4d37` of `aptos-labs/aptos-framework`.
 
@@ -84,8 +99,8 @@ The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f0
 **No professional audit has been done.** Instead, these contracts went through repeated internal adversarial reviews, which looked for ways to steal funds, block royalties, abuse admin powers or break auctions.
 
 - Every confirmed issue was fixed and became a permanent test. You can find them in `contract/tests/attack_tests.move`, `contract/tests/audit_tests.move`, `contract/tests/review_v5_tests.move` and `market/tests/audit_tests.move`.
-- This is not a substitute for an audit. We will run another strict review before mainnet.
+- This is not a substitute for an audit.
 
-**Fixed in this version** (studio v6, market v7): the minimum raise is capped by the starting bid; an owner can no longer burn an artwork whose royalty right belongs to someone else; on live auctions a `bid_up_to` maximum that reaches the buy-now price buys the artwork.
+**Fixed in the version now on mainnet** (tested on testnet as studio v6, market v7): the minimum raise is capped by the starting bid; an owner can no longer burn an artwork whose royalty right belongs to someone else; on live auctions a `bid_up_to` maximum that reaches the buy-now price buys the artwork.
 
 If you find a problem, please open an issue, or write to **info@maisonapt.app** for anything sensitive.
