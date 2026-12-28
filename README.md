@@ -90,7 +90,7 @@ aptos move test --package-dir contract
 aptos move test --package-dir market
 ```
 
-Expected result: `contract` 387/387 and `market` 308/308.
+Expected result: `contract` 392/392 and `market` 527/527.
 
 The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f07e4d37` of `aptos-labs/aptos-framework`.
 
@@ -99,6 +99,7 @@ The framework dependency is pinned to commit `4f0d278f806da6d7006f98f43a66f774f0
 **No professional audit has been done.** Instead, these contracts went through repeated internal adversarial reviews, which looked for ways to steal funds, block royalties, abuse admin powers or break auctions.
 
 - Every confirmed issue was fixed and became a permanent test. You can find them in `contract/tests/attack_tests.move`, `contract/tests/audit_tests.move`, `contract/tests/review_v5_tests.move` and `market/tests/audit_tests.move`.
+- On 27 December 2026, before opening to the public, we added attacks modelled on real hacks of other contracts and marketplaces, and 200 random sequences checked step by step against an independent model of the balances. They found no way to take a user's funds. The contracts did not change.
 - This is not a substitute for an audit.
 
 **Fixed in the version now on mainnet** (tested on testnet as studio v6, market v7): the minimum raise is capped by the starting bid; an owner can no longer burn an artwork whose royalty right belongs to someone else; on live auctions a `bid_up_to` maximum that reaches the buy-now price buys the artwork.
