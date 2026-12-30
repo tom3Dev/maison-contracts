@@ -1,6 +1,5 @@
 // RED TEAM "hard" del 19 dic (studio v6 + mercato v7). Ogni test PASSA e mostra un esito sbagliato
 // (o, dove detto, una cosa che ha retto). Niente correzioni ai contratti: solo prove.
-// Rapporto: Desktop/verses/reports/hard-19dic-contratti.md
 
 // Una "scatola" qualunque che chiunque può pubblicare su Aptos: un oggetto trasferibile con il suo
 // ExtendRef, che firma per conto di chi lo possiede. Serve a mostrare che il diritto di royalty (e
